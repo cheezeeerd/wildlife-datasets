@@ -35,7 +35,7 @@ def display_statistics(
 
     # Print statistics about video if present
     if "video" in df.columns:
-        print(f"Number of videos                 {len(df[[col_label, 'video']].drop_duplicates())}")
+        print(f"Number of videos                 {df['video'].nunique()}")
 
     # Print statistics about time span if present
     if "date" in df.columns:
