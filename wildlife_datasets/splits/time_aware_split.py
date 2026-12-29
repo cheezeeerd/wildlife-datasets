@@ -33,13 +33,34 @@ class TimeAwareSplit(BalancedSplit):
         df["year"] = df["date"].apply(lambda x: x.year).to_numpy()
         return df
 
+    @staticmethod
+    def _split_dates(dates: pd.Series, ratio: float) -> tuple[list, list]:
+        """Keep photos from each day together and in their original order."""
+        by_date = {}
+        for idx, date in dates.items():
+            # A date string like "NaT" can become missing during conversion.
+            if date is not pd.NaT:
+                by_date.setdefault(date, []).append(idx)
+        n_dates = len(by_date)
+        if n_dates < 2:
+            return list(dates.index), []
+
+        n_train = min(n_dates - 1, max(1, int(np.round(ratio * n_dates))))
+        train, test = [], []
+        for i, date in enumerate(sorted(by_date)):
+            if i < n_train:
+                train.extend(by_date[date])
+            else:
+                test.extend(by_date[date])
+        return train, test
+
 
 class TimeProportionSplit(TimeAwareSplit):
     """Time-proportion non-random splitting method into training and testing sets.
 
     For each individual, it extracts unique observation dates
-    and puts half to the training to the testing set.
-    Ignores individuals with only one observation date.
+    and puts the earliest dates in the training set.
+    Individuals observed on just one day go in the training set.
     Implementation of [this paper](https://arxiv.org/abs/2211.10307).
     """
 
@@ -67,20 +88,10 @@ class TimeProportionSplit(TimeAwareSplit):
         df = self.modify_df(df)
         idx_train = []
         idx_test = []
-        # Loop over all identities; x is a tuple (identity, df with unique identity)
-        for _, df_name in df.groupby(self.col_label):
-            dates = df_name.groupby("date")
-            n_dates = len(dates)
-            if n_dates > 1:
-                # Loop over all dates; y is a tuple (date, df with unique date and identity)
-                for i, (_, df_date) in enumerate(dates):
-                    # Add half dates to the training and half to the testing set
-                    if i < np.minimum(n_dates - 1, np.maximum(1, int(np.round(self.ratio * n_dates)))):
-                        idx_train += list(df_date.index)
-                    else:
-                        idx_test += list(df_date.index)
-            else:
-                idx_train += list(df_name.index)
+        for _, dates in df.groupby(self.col_label, observed=True)["date"]:
+            train, test = self._split_dates(dates, self.ratio)
+            idx_train.extend(train)
+            idx_test.extend(test)
         return [(np.array(idx_train), np.array(idx_test))]
 
 
@@ -166,30 +177,18 @@ class TimeProportionOpenSetSplit(TimeAwareSplit):
 
         idx_train = []
         idx_test = []
-        # Loop over all identities; x is a tuple (identity, df with unique identity)
-        for name, df_name in df.groupby(self.col_label):
+        for name, dates in df.groupby(self.col_label, observed=True)["date"]:
             if name in individual_train and name in individual_test:
                 # Check if the class does not belong to both sets
                 raise ValueError("Individual cannot be both in individual_train and individual_test.")
             elif name in individual_train:
-                # Check if the class does not belong to the training set
-                idx_train += list(df_name.index)
+                idx_train.extend(dates.index)
             elif name in individual_test:
-                # Check if the class does not belong to the testing set
-                idx_test += list(df_name.index)
+                idx_test.extend(dates.index)
             else:
-                dates = df_name.groupby("date")
-                n_dates = len(dates)
-                if n_dates > 1:
-                    # Loop over all dates; y is a tuple (date, df with unique date and identity)
-                    for i, (_, df_date) in enumerate(dates):
-                        # Add half dates to the training and half to the testing set
-                        if i < np.minimum(n_dates - 1, np.maximum(1, int(np.round(ratio_train * n_dates)))):
-                            idx_train += list(df_date.index)
-                        else:
-                            idx_test += list(df_date.index)
-                else:
-                    idx_train += list(df_name.index)
+                train, test = self._split_dates(dates, ratio_train)
+                idx_train.extend(train)
+                idx_test.extend(test)
         return [(np.array(idx_train), np.array(idx_test))]
 
 

@@ -44,6 +44,30 @@ class TestTimeSplits(unittest.TestCase):
                 self.assertEqual(idx_train1.tolist(), idx_train2.tolist())
                 self.assertEqual(idx_test1.tolist(), idx_test2.tolist())
 
+    def test_time_proportion_preserves_same_day_order(self):
+        df = pd.DataFrame(
+            {
+                "identity": ["B", "A", "A", "A", "B", "A"],
+                "date": pd.to_datetime(
+                    [
+                        "2020-01-01 08:00",
+                        "2020-01-03 09:00",
+                        "2020-01-02 16:00",
+                        "2020-01-01 07:00",
+                        "2020-01-01 10:00",
+                        "2020-01-02 08:00",
+                    ]
+                ),
+            },
+            index=[71, 42, 18, 27, 68, 9],
+        )
+        # Two of A's three dates go to training. B was only observed on one day.
+        for splitter in (splits.TimeProportionSplit(), splits.TimeProportionOpenSetSplit(0.5, n_class_test=0)):
+            with self.subTest(splitter=type(splitter).__name__):
+                train, test = splitter.split(df)[0]
+                np.testing.assert_array_equal(train, [27, 18, 9, 71, 68])
+                np.testing.assert_array_equal(test, [42])
+
     def test_time_proportion(self):
         for dataset in datasets:
             splitter = splits.TimeProportionSplit(col_label=dataset.col_label)
