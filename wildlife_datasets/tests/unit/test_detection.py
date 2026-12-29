@@ -63,3 +63,44 @@ class TestLoadSegmentation(unittest.TestCase):
                 self.assertTrue(result["image_id"].iloc[:2].str.startswith(f"{ids[0]}_").all())
                 self.assertEqual(result["image_id"].iloc[2], str(ids[1]))
                 self.assertEqual(metadata["image_id"].tolist(), ids)
+
+
+class TestRunDetection(unittest.TestCase):
+    def test_include_empty_skips_failed_predictions(self):
+        metadata = pd.DataFrame(
+            {"image_id": ["a", "b", "c"], "path": ["a.jpg", "b.jpg", "c.jpg"], "identity": [1, 2, 3]}
+        )
+        model = Mock()
+        model.predict.side_effect = [
+            [SimpleNamespace(masks=None, names={})],
+            OSError("Image unavailable"),
+            [SimpleNamespace(masks=SimpleNamespace(data=[]), names={})],
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            dataset = WildlifeDataset(root=root, df=metadata, check_files=False)
+            with self.assertLogs("wildlife_datasets.detection", "WARNING") as logs:
+                result = run_detection(dataset, model, include_empty=True)
+
+        self.assertIn("b.jpg", logs.output[0])
+        self.assertEqual(result["image_id"].tolist(), ["a", "c"])
+        self.assertTrue(result.drop(columns="image_id").isna().all().all())
+
+    def test_boxes_and_labels_keep_their_image_ids(self):
+        ids = [2**63 + 1, 2**63 + 2]
+        metadata = pd.DataFrame({"image_id": ids, "path": ["a.jpg", "b.jpg"], "identity": [1, 2]})
+        mask = Mock()
+        mask.detach.return_value.cpu.return_value.numpy.return_value = np.ones((4, 6))
+        box = SimpleNamespace(xyxy=np.array([[1.0, 0.0, 5.0, 3.0]]), conf=np.array([0.75]), cls=np.array([0]))
+        model = Mock()
+        model.predict.return_value = [
+            SimpleNamespace(masks=SimpleNamespace(data=[mask]), orig_shape=(4, 6), boxes=[box], names={0: "head"})
+        ]
+        with tempfile.TemporaryDirectory() as root:
+            dataset = WildlifeDataset(root=root, df=metadata, check_files=False)
+            result = run_detection(dataset, model)
+
+        self.assertEqual(result["image_id"].tolist(), ids)
+        self.assertEqual(result["bbox_w"].tolist(), [4.0, 4.0])
+        self.assertEqual(result["bbox_h"].tolist(), [3.0, 3.0])
+        self.assertEqual(result["score"].tolist(), [0.75, 0.75])
+        self.assertEqual(result["label"].tolist(), ["head", "head"])

@@ -1,3 +1,4 @@
+import logging
 import os
 
 import cv2
@@ -7,6 +8,8 @@ from pycocotools import mask as mask_utils
 from tqdm import tqdm
 
 from ..datasets import WildlifeDataset, utils
+
+logger = logging.getLogger(__name__)
 
 
 def load_segmentation(metadata: pd.DataFrame, file_name: str) -> pd.DataFrame:
@@ -48,51 +51,46 @@ def load_segmentation(metadata: pd.DataFrame, file_name: str) -> pd.DataFrame:
     return metadata
 
 
-def run_detection(dataset: WildlifeDataset, model) -> pd.DataFrame:
-    root = dataset.get_root()
+def run_detection(dataset: WildlifeDataset, model, *, include_empty: bool = False) -> pd.DataFrame:
+    """Return one row per detected mask.
 
-    image_ids = np.empty(0, dtype=int)
-    bboxes = np.empty((0, 4))
-    rles = []
-    scores = np.empty(0, dtype=float)
-    labels = np.empty(0, dtype=int)
-    names = []
+    With include_empty, also return a row with only the image ID when prediction
+    succeeds but finds no masks. Failed images are omitted so they can be retried.
+    """
+    root = dataset.get_root()
+    detections = []
     for _, df_row in tqdm(dataset.df.iterrows(), total=len(dataset)):
         file_name = os.path.join(root, df_row["path"])
         try:
             result = model.predict(source=file_name, verbose=False, save=False, show=False)[0]
-            names = result.names
-        except Exception:
+        except Exception as error:
+            logger.warning("Detection failed for %s: %s", file_name, error)
             continue
-        if result.masks is None:
+        if result.masks is None or len(result.masks.data) == 0:
+            if include_empty:
+                detections.append({"image_id": df_row["image_id"]})
             continue
 
         shape = result.orig_shape
         for box, mask in zip(result.boxes, result.masks.data):
             mask = mask.detach().cpu().numpy().astype(np.uint8)
-            mask = cv2.resize(mask.astype("uint8"), (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
+            mask = cv2.resize(mask, (shape[1], shape[0]), interpolation=cv2.INTER_NEAREST)
             rle = mask_utils.encode(np.asfortranarray(mask))
             rle["counts"] = rle["counts"].decode("ascii")
 
-            image_ids = np.concatenate((image_ids, [df_row["image_id"]]))
-            bboxes = np.concatenate((bboxes, box.xyxy.cpu().numpy()))
-            rles.append(rle)
-            scores = np.concatenate((scores, box.conf.cpu().numpy()))
-            labels = np.concatenate((labels, box.cls.cpu().numpy()))
+            x1, y1, x2, y2 = box.xyxy[0].tolist()
+            detections.append(
+                {
+                    "image_id": df_row["image_id"],
+                    "bbox_x": x1,
+                    "bbox_y": y1,
+                    "bbox_w": x2 - x1,
+                    "bbox_h": y2 - y1,
+                    "segmentation": rle,
+                    "score": box.conf.item(),
+                    "label": result.names[int(box.cls.item())],
+                }
+            )
 
-    if len(image_ids) == 0:
-        return pd.DataFrame(
-            columns=["image_id", "bbox_x", "bbox_y", "bbox_w", "bbox_h", "segmentation", "score", "label"]
-        )
-    return pd.DataFrame(
-        {
-            "image_id": image_ids,
-            "bbox_x": bboxes[:, 0],
-            "bbox_y": bboxes[:, 1],
-            "bbox_w": bboxes[:, 2] - bboxes[:, 0],
-            "bbox_h": bboxes[:, 3] - bboxes[:, 1],
-            "segmentation": rles,
-            "score": scores,
-            "label": [names[x] for x in labels],
-        }
-    )
+    columns = ["image_id", "bbox_x", "bbox_y", "bbox_w", "bbox_h", "segmentation", "score", "label"]
+    return pd.DataFrame(detections, columns=columns)
