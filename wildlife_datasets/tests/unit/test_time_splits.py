@@ -16,6 +16,24 @@ datasets = add_datasets(datasets)
 
 
 class TestTimeSplits(unittest.TestCase):
+    def test_report_with_different_cutoffs_per_identity(self):
+        df = pd.DataFrame(
+            {
+                "animal": ["A", "B", "C", "C", "A", "D", "A", "B", "D"],
+                "date": pd.to_datetime([3, 6, 1, 2, 1, 1, 3, 7, 2], unit="D"),
+            }
+        )
+        train, test = df.index[:5], df.index[5:]
+        report = splits.extract_data_split(df, train, test, col_label="animal")
+        self.assertEqual(report["time_split"], "time-proportion")
+        self.assertEqual(report["n_train_only"], 2)
+        self.assertEqual(report["n_test_only"], 2)
+
+        # A's test date may equal its latest training date, but cannot be earlier.
+        df.loc[6, "date"] = df.loc[3, "date"]
+        report = splits.extract_data_split(df, train, test, col_label="animal")
+        self.assertEqual(report["time_split"], "time-unaware")
+
     def test_df(self):
         self.assertEqual(len(datasets), 14)
 

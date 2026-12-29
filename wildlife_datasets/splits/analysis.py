@@ -17,36 +17,41 @@ def recognize_id_split(ids_train, ids_test):
 
 
 def recognize_time_split(df_train, df_test, col_label="identity"):
-    ids_train = set(df_train[col_label])
-    ids_test = set(df_test[col_label])
-    ids_joint = ids_train.intersection(ids_test)
+    if (
+        df_train.empty
+        or df_test.empty
+        or "date" not in df_train
+        or "date" not in df_test
+        or df_train["date"].isnull().any()
+        or df_test["date"].isnull().any()
+    ):
+        return "time-unaware"
+    if max(df_train["date"]) <= min(df_test["date"]):
+        return "time-cutoff"
+
+    # A time-proportion split can have a different cutoff for each shared identity.
+    latest_train = {}
+    for identity, date in zip(df_train[col_label], df_train["date"]):
+        if identity not in latest_train or date > latest_train[identity]:
+            latest_train[identity] = date
 
     time_split = "time-unaware"
-    if (
-        len(df_train) > 0
-        and len(df_test) > 0
-        and "date" in df_train.columns
-        and "date" in df_test.columns
-        and sum(df_train["date"].isnull()) == 0
-        and sum(df_test["date"].isnull()) == 0
-    ):
-        if max(df_train["date"]) <= min(df_test["date"]):
-            time_split = "time-cutoff"
-        else:
-            change_split = True
-            for identity in ids_joint:
-                df_train_red = df_train[df_train[col_label] == identity]
-                df_test_red = df_test[df_test[col_label] == identity]
-                if (
-                    len(df_train_red) > 0
-                    and len(df_test_red) > 0
-                    and max(df_train_red["date"]) > min(df_test_red["date"])
-                ):
-                    change_split = False
-                    break
-            if change_split and len(ids_joint) > 0:
-                time_split = "time-proportion"
+    for identity, date in zip(df_test[col_label], df_test["date"]):
+        if identity in latest_train:
+            # Missing identities don't match any rows in the original equality filter.
+            if latest_train[identity] > date and pd.notna(identity):
+                return "time-unaware"
+            time_split = "time-proportion"
     return time_split
+
+
+def _count_samples(labels, identities):
+    if not identities:
+        return 0
+    if labels.hasnans:
+        # Equality comparisons with nullable labels can propagate NA, unlike isin.
+        return sum(sum(labels == identity) for identity in identities)
+    return int(labels.isin(identities).sum())
 
 
 def extract_data_split(df, idx_train, idx_test, col_label="identity"):
@@ -68,8 +73,8 @@ def extract_data_split(df, idx_train, idx_test, col_label="identity"):
         "n": len(df),
         "n_train": len(df_train),
         "n_test": len(df_test),
-        "n_train_only": sum([sum(df_train[col_label] == ids) for ids in ids_train_only]),
-        "n_test_only": sum([sum(df_test[col_label] == ids) for ids in ids_test_only]),
+        "n_train_only": _count_samples(df_train[col_label], ids_train_only),
+        "n_test_only": _count_samples(df_test[col_label], ids_test_only),
         "n_unassigned": len(df) - len(df_train) - len(df_test),
         "n_ids": len(ids),
         "n_ids_train": len(ids_train),
