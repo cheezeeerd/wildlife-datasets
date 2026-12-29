@@ -24,3 +24,23 @@ class TestDisplayStatistics(unittest.TestCase):
             }
         )
         self.assertIn("Number of videos 2", summary(df))
+
+    def test_counts_known_animals_only(self):
+        df = pd.DataFrame({"animal": pd.Categorical(["a", "a", "b", "?", None], categories=["a", "b", "c", "?"])})
+        result = summary(df, unknown_name="?", col_label="animal")
+        self.assertIn("Number of identities 2", result)
+        self.assertIn("Number of animals with one image 1", result)
+        self.assertIn("Number of unidentified animals 2", result)
+
+    def test_span_is_within_one_known_identity(self):
+        df = pd.DataFrame(
+            {
+                "animal": ["a", "b", "a", "?", "?"],
+                "date": ["2025-01-01", "2020-01-01", "2025-04-02", "2010-01-01", "2025-07-01"],
+            }
+        )
+        self.assertIn("Images span 3.0 months", summary(df, col_label="animal", unknown_name="?"))
+
+    def test_omit_span_without_dated_identified_images(self):
+        df = pd.DataFrame({"identity": ["a", "unknown"], "date": [None, "2025-01-01"]})
+        self.assertFalse(any(line.startswith("Images span") for line in summary(df)))
