@@ -167,6 +167,17 @@ class TestChoosingMasks(MasksTestCase):
 
 
 class TestPlacingMasks(MasksTestCase):
+    def test_match_follows_catalogue_order_with_repeated_indices(self) -> None:
+        records = [make_record("a", "img.png", BOX_A), make_record("b", "img.png", BOX_B)]
+        reader = make_reader(self.root, records)
+        df = pd.DataFrame(
+            {"file": ["dir/img.png", "missing.png", "img.png"], "image_id": ["b", "a", "a"]},
+            index=[7, 3, 7],
+        )
+        self.assertEqual(reader.match(df, path_col="file"), ["b", None, "a"])
+        df["bbox"] = [BOX_A, None, BOX_B]
+        self.assertEqual(reader.match(df, path_col="file"), ["a", None, "b"])
+
     def check_two_animals(self, known_crop: bool) -> None:
         df = self.make_df(path=["img0.png", "img0.png"], bbox=[BOX_A, BOX_B])
         records = [

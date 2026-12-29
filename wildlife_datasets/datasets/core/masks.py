@@ -132,22 +132,27 @@ class MaskReader(Mapping):
             list: Annotation IDs corresponding to dataset records.
                 Unmatched records are represented by None.
         """
+        if len(catalogue) == 0:
+            return []
         by_filename = defaultdict(list)
-        for key, row in self.annotations.iterrows():
-            if pd.notna(row["source_image"]):
-                source = _path(row["source_image"])
+        for key, image in self.annotations["source_image"].items():
+            if pd.notna(image):
+                source = _path(image)
                 by_filename[source.rsplit("/", 1)[-1]].append((key, source))
+        image_ids = catalogue.get("image_id")
+        boxes = catalogue.get("bbox")
         ids = []
-        for _, row in catalogue.iterrows():
-            path = _path(row[path_col])
+        for i, image in enumerate(catalogue[path_col]):
+            path = _path(image)
             entries = by_filename[path.rsplit("/", 1)[-1]]
             exact = [key for key, source in entries if path == source]
             candidates = exact or [
                 key for key, source in entries if path.endswith("/" + source) or source.endswith("/" + path)
             ]
             if len(candidates) > 1:
-                same_id = [key for key in candidates if key == str(row.get("image_id"))]
-                box = _bbox_to_xyxy(row.get("bbox"))
+                image_id = image_ids.iat[i] if image_ids is not None else None
+                same_id = [key for key in candidates if key == str(image_id)]
+                box = _bbox_to_xyxy(boxes.iat[i]) if boxes is not None else None
                 if box is not None:
                     same_box = [
                         key
